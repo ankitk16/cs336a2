@@ -48,6 +48,26 @@ def attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask=None):
     return p @ v
 
 
+from torch import nn
+
+
+class attn(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+    def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask=None):
+        d = q.shape[-1]
+        s = q @ k.transpose(-2, -1) / math.sqrt(d)
+        # PyTorch swaps the last two dimensions of tensor k.
+
+        if mask is not None:
+            s = s.masked_fill(mask, float("-inf"))
+
+        p = torch.softmax(s, dim=-1)
+
+        return p @ v
+
+
 def sync(device: torch.device):
     if device.type == "cuda":
         torch.cuda.synchronize()
@@ -76,6 +96,9 @@ def bench_one(d_model: int, seq: int, device: torch.device, args):
         if args.causal
         else None
     )
+
+    # model
+    attention = attn()
 
     # ----------------Forward---------------#
     for _ in range(args.warmup):
