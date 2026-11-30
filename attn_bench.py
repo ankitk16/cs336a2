@@ -99,6 +99,7 @@ def bench_one(d_model: int, seq: int, device: torch.device, args):
 
     # model
     attention = attn()
+    attention = compile(attention)
 
     # ----------------Forward---------------#
     for _ in range(args.warmup):
