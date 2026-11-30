@@ -99,7 +99,8 @@ def bench_one(d_model: int, seq: int, device: torch.device, args):
 
     # model
     attention = attn()
-    attention = compile(attention)
+    if args.compile:
+        attention = torch.compile(attention)
 
     # ----------------Forward---------------#
     for _ in range(args.warmup):
@@ -160,7 +161,8 @@ def main(argv=None) -> int:
     p.add_argument("--dtype", choices=list(DTYPES), default="fp32")
     p.add_argument("--steps", type=int, default=100)
     p.add_argument("--warmup", type=int, default=5)
-    p.add_argument("--no-causal", dest="causal", action="store_false")
+    p.add_argument("--no-causal", dest="causal", action="store_true")  # default fall
+    p.add_argument("--compile", action="store_false")
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--d-models", type=int, nargs="+", default=D_MODELS)
