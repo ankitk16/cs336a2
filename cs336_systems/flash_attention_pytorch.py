@@ -3,6 +3,28 @@ import math
 import torch
 
 
+@torch.compile
+def flash_backward(
+    Q: torch.Tensor,
+    K: torch.Tensor,
+    V: torch.Tensor,
+    O: torch.Tensor,
+    dO: torch.Tensor,
+    L: torch.Tensor,
+):
+    D = (O * dO).sum(dim=-1, keepdim=True)
+    scale = 1.0 / math.sqrt(Q.shape[-1])
+    # not sure whether I should do tiling here or they are not asking for it
+    S = Q @ K.transpose(-2, -1) * scale
+    P = torch.exp(S - L.unsqueeze(-1))
+    dV = P.transpose(-2, -1) @ dO
+    dP = dO @ V.transpose(-2, -1)
+    dS = P * (dP - D)
+    dQ = dS @ K * scale
+    dK = dS.transpose(-2, -1) @ Q * scale
+    return dQ, dK, dV
+
+
 class FlashAttentionPytorch(torch.autograd.Function):
     Q_TILE = 16
     K_TILE = 16
@@ -70,8 +92,11 @@ class FlashAttentionPytorch(torch.autograd.Function):
 
         ctx.save_for_backward(L, Q, K, V, O)
         ctx.is_causal = is_causal
+        ctx.scale = scale
         return O
 
     @staticmethod
     def backward(ctx, dO):
-        raise NotImplementedError
+        L, Q, K, V, O = ctx.saved_tensors
+        dQ, dK, dV = flash_backward(Q, K, V, O, dO, L)
+        return dQ, dK, dV, None
