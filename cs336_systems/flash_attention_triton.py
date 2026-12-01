@@ -104,7 +104,7 @@ def flash_fwd_kernel(
 
     tl.store(
         O_block_ptr,
-        (o / l[:, None]).to(OUT_DTYPE),
+        (o / l[:, None]).to(Qi.dtype),
         boundary_check=(0, 1),
     )
     tl.store(L_block_ptr, m + tl.log(l), boundary_check=(0,))
@@ -143,9 +143,6 @@ class FlashAttention(torch.autograd.Function):
         # empty result tensors
         O = torch.empty((qb, qq, vd), device=Q.device, dtype=Q.dtype)
         L = torch.empty((qb, qq), device=Q.device, dtype=torch.float32)
-
-        OUT_DTYPE = (tl.float32 if O.dtype == torch.float32 else tl.bfloat16,)
-
         flash_fwd_kernel[(triton.cdiv(qq, 16), qb)](
             Q,
             K,
@@ -172,7 +169,6 @@ class FlashAttention(torch.autograd.Function):
             qd,
             ctx.Q_TILE_SIZE,
             ctx.K_TILE_SIZE,
-            OUT_DTYPE,
         )
 
         ctx.save_for_backward(Q, K, V, O, L)
