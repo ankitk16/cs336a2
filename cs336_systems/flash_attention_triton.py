@@ -93,8 +93,8 @@ def flash_fwd_kernel(
         # if causal, apply mask
         if is_causal:
             q_start = query_tile_index * Q_TILE_SIZE
-            qi = tl.arange(q_start, q_start + Q_TILE_SIZE)[:, None]
-            kj = tl.arange(j, j + K_TILE_SIZE)[None, :]
+            qi = q_start + tl.arange(0, Q_TILE_SIZE)[:, None]
+            kj = j + tl.arange(0, K_TILE_SIZE)[None, :]
             S = tl.where(qi >= kj, S, NEG)
 
         # Apply softmax now
