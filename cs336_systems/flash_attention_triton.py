@@ -107,3 +107,69 @@ def flash_fwd_kernel(
         boundary_check=(0, 1),
     )
     tl.store(L_block_ptr, m + tl.log(l), boundary_check=(0,))
+
+    # Now use the earlier triton kernel to write a fused torch.autograd.Function
+
+
+import torch
+
+
+class FlashAttention(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx, Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor, is_causal: False
+    ):
+        (qb, qq, qd) = Q.shape
+        (_, kk, kd) = K.shape
+        (_, _, vd) = V.shape
+
+        assert qd == kd == vd, "d_model of Query, Key, and Value do not match."
+        assert Q.is_cuda and K.is_cuda and V.is_cuda, "Expected CUDA tensors"
+        assert Q.is_contiguous() and K.is_contiguous() and V.is_contiguous(), (
+            "Expected contiguous tensors"
+        )
+        assert qq >= 16, "Atleast 16 queries required"
+        assert kk >= 16, "Atleast 16 keys required"
+
+        ctx.is_causal = is_causal
+        ctx.N_KEYS = kk
+        ctx.N_QUERIES = qq
+        ctx.Q_TILE_SIZE = 16
+        ctx.K_TILE_SIZE = 16
+        ctx.D = qd
+        ctx.scale = 1.0 / (qd**0.5)
+
+        # empty result tensors
+        O = torch.empty((qb, qq, vd), device=Q.device, dtype=Q.dtype)
+        L = torch.empty((qb, qq), device=Q.device, dtype=torch.float32)
+        flash_fwd_kernel[(triton.cdiv(qq, 16), qb)](
+            Q,
+            K,
+            V,
+            O,
+            L,
+            Q.stride(0),
+            Q.stride(1),
+            Q.stride(2),
+            K.stride(0),
+            K.stride(1),
+            K.stride(2),
+            V.stride(0),
+            V.stride(1),
+            V.stride(2),
+            O.stride(0),
+            O.stride(1),
+            O.stride(2),
+            L.stride(0),
+            L.stride(1),
+            qq,
+            kk,
+            ctx.scale,
+            qd,
+            ctx.Q_TILE_SIZE,
+            ctx.K_TILE_SIZE,
+        )
+
+        ctx.save_for_backward(Q, K, V, O, L)
+
+        return O
