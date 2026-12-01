@@ -29,6 +29,7 @@ def flash_fwd_kernel(
     D: tl.constexpr,
     Q_TILE_SIZE: tl.constexpr,
     K_TILE_SIZE: tl.constexpr,
+    is_causal: tl.constexpr,
 ):
     # program indices
     query_tile_index = tl.program_id(0)
@@ -84,10 +85,17 @@ def flash_fwd_kernel(
     m = tl.full((Q_TILE_SIZE,), NEG, dtype=tl.float32)
 
     Qi = tl.load(Q_block_ptr, boundary_check=(0, 1), padding_option="zero")
-    for _ in range(0, N_KEYS, K_TILE_SIZE):
+    for j in range(0, N_KEYS, K_TILE_SIZE):
         Kj = tl.load(K_block_ptr, boundary_check=(0, 1), padding_option="zero")
         Vj = tl.load(V_block_ptr, boundary_check=(0, 1), padding_option="zero")
         S = tl.dot(Qi, tl.trans(Kj)) * scale
+
+        # if causal, apply mask
+        if is_causal:
+            q_start = query_tile_index * Q_TILE_SIZE
+            qi = tl.arange(q_start, q_start + Q_TILE_SIZE)[:, None]
+            kj = tl.arange(j, j + K_TILE_SIZE)[None, :]
+            S = tl.where(qi >= kj, S, NEG)
 
         # Apply softmax now
         m_new = tl.maximum(m, tl.max(S, axis=1))
@@ -168,6 +176,7 @@ class FlashAttention(torch.autograd.Function):
             qd,
             ctx.Q_TILE_SIZE,
             ctx.K_TILE_SIZE,
+            is_causal,
         )
 
         ctx.save_for_backward(Q, K, V, O, L)
