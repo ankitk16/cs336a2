@@ -19,9 +19,10 @@ def flash_backward(
     S = Q @ K.transpose(-2, -1) * scale
 
     if is_causal:
+        NEG = torch.finfo(Q.dtype).min
         n, m = Q.shape[-2], K.shape[-2]
         mask = torch.triu(torch.ones(n, m, dtype=bool, device=Q.device), 1)
-        S = S.masked_fill(mask, float("-inf"))
+        S = S.masked_fill(mask, NEG)
 
     P = torch.exp(S - L.unsqueeze(-1))
     dV = P.transpose(-2, -1) @ dO
