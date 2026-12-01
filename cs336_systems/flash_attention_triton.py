@@ -210,6 +210,6 @@ class FlashAttention(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, dO):
-        L, Q, K, V, O = ctx.saved_tensors
+        Q, K, V, O, L = ctx.saved_tensors
         dQ, dK, dV = flash_backward(Q, K, V, O, dO, L)
         return dQ, dK, dV, None
