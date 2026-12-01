@@ -29,7 +29,6 @@ def flash_fwd_kernel(
     D: tl.constexpr,
     Q_TILE_SIZE: tl.constexpr,
     K_TILE_SIZE: tl.constexpr,
-    OUT_DTYPE: tl.constexpr,
 ):
     # program indices
     query_tile_index = tl.program_id(0)
