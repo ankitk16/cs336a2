@@ -11,11 +11,18 @@ def flash_backward(
     O: torch.Tensor,
     dO: torch.Tensor,
     L: torch.Tensor,
+    is_causal,
 ):
     D = (O * dO).sum(dim=-1, keepdim=True)
     scale = 1.0 / math.sqrt(Q.shape[-1])
     # not sure whether I should do tiling here or they are not asking for it
     S = Q @ K.transpose(-2, -1) * scale
+
+    if is_causal:
+        n, m = Q.shape[-2], K.shape[-2]
+        mask = torch.triu(torch.ones(n, m, dtype=bool, device=Q.device), 1)
+        S = S.masked_fill(mask, float("-inf"))
+
     P = torch.exp(S - L.unsqueeze(-1))
     dV = P.transpose(-2, -1) @ dO
     dP = dO @ V.transpose(-2, -1)
@@ -98,5 +105,5 @@ class FlashAttentionPytorch(torch.autograd.Function):
     @staticmethod
     def backward(ctx, dO):
         L, Q, K, V, O = ctx.saved_tensors
-        dQ, dK, dV = flash_backward(Q, K, V, O, dO, L)
+        dQ, dK, dV = flash_backward(Q, K, V, O, dO, L, ctx.is_causal)
         return dQ, dK, dV, None
