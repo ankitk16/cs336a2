@@ -113,14 +113,10 @@ class FlashAttentionPytorch(torch.autograd.Function):
 
 
 # -----------FlashAttention-2 Benchmarking
-print(
-    f"{'d_model':>8}{'seq':>7}{'fwd ms':>10}{'bwd ms':>10}"
-    f"{'mem GB fwd':>12}{'predicted':>11}{'mem GB bwd':>12}"
-)
 
 
-# forward
-def fwd_callable(d_model: int, seq: int, device: torch.device, dtype: torch.dtype):
+# make inputs
+def make_inputs(d_model: int, seq: int, device: torch.device, dtype: torch.dtype):
 
     gen = torch.Generator(device=device).manual_seed(1)
 
@@ -135,29 +131,18 @@ def fwd_callable(d_model: int, seq: int, device: torch.device, dtype: torch.dtyp
         )
 
     q, k, v = rand(), rand(), rand()
+    return q, k, v
 
+
+# forward
+def fwd_callable(q, k, v):
     # model
     attention = FlashAttentionPytorch.apply(q, k, v, True)
     attention.sum()
 
 
 # backward
-def fwd(d_model: int, seq: int, device: torch.device, dtype: torch.dtype):
-
-    gen = torch.Generator(device=device).manual_seed(1)
-
-    def rand():
-        return torch.randn(
-            seq,
-            d_model,
-            device=device,
-            dtype=dtype,
-            generator=gen,
-            requires_grad=True,
-        )
-
-    q, k, v = rand(), rand(), rand()
-
+def fwd(q, k, v):
     # model
     attention = FlashAttentionPytorch.apply(q, k, v, True)
     loss = attention.sum()
@@ -178,12 +163,12 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--dtype", default="fp32")
     p.add_argument("--d-models", type=int, nargs="+", default=D_MODELS)
-    p.add_argument("--seq-lengths", type=int, nargs="+", default=SEQ_LENS)
-    p.add_argument("warmup-time", type=int, default=1000)
-    p.add_argument("run-time", type=int, default=1000)
+    p.add_argument("--seq-lens", type=int, nargs="+", default=SEQ_LENS)
+    p.add_argument("--warmup-time", type=int, default=1000)
+    p.add_argument("--run-time", type=int, default=1000)
     args = p.parse_args(argv)
 
-    device = "cuda"
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if args.dtype == "fp16":
         dtype = torch.bfloat16
     else:
@@ -193,23 +178,31 @@ def main(argv=None) -> int:
     import itertools
 
     for d_model, seq in itertools.product(args.d_models, args.seq_lens):
+        q, k, v = make_inputs(d_model, seq, device, dtype)
         try:
-            fwd = triton.testing.do_bench(
-                lambda: fwd_callable(d_model, seq, device, dtype),
+            fwd_ms = triton.testing.do_bench(
+                lambda: fwd_callable(q, k, v),
                 warmup=args.warmup_time,
-                runs=args.run_time,
+                rep=args.run_time,
+                return_mode="mean",
             )
 
-            loss = fwd(d_model, seq, device, dtype)
-            bwd = triton.testing.do_bench(
-                lambda: bwd_callable(loss), warmup=args.warmup_time, runs=args.run_time
+            loss = fwd(q, k, v)
+            bwd_ms = triton.testing.do_bench(
+                lambda: bwd_callable(loss),
+                warmup=args.warmup_time,
+                rep=args.run_time,
+                return_mode="mean",
+                grad_to_none=[q, k, v],
             )
         except torch.OutOfMemoryError:
             print(f"{d_model:>8}{seq:>7}{dtype:>10}{'OOM':>10}{'':>10}")
             if device.type == "cuda":
                 torch.cuda.empty_cache()
             continue
-        print(f"{d_model:>8}{seq:>7}{dtype:>10}{fwd.mean:>10.2f}{bwd.mean:>10.2f}")
+        print(
+            f"{d_model:>8}{seq:>7}{dtype:>10}{fwd_ms.mean:>10.2f}{bwd_ms.mean:>10.2f}"
+        )
 
     return 0
 
