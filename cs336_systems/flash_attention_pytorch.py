@@ -193,9 +193,7 @@ def main(argv=None) -> int:
             if device.type == "cuda":
                 torch.cuda.empty_cache()
             continue
-        print(
-            f"{d_model:>8}{seq:>7}{dtype!s:>10}{fwd_ms.mean:>10.2f}{bwd_ms.mean:>10.2f}"
-        )
+        print(f"{d_model:>8}{seq:>7}{dtype!s:>10}{fwd_ms:>10.2f}{bwd_ms:>10.2f}")
 
     return 0
 
