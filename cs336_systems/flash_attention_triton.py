@@ -229,6 +229,7 @@ def make_inputs(d_model: int, seq: int, device: torch.device, dtype: torch.dtype
 
     def rand():
         return torch.randn(
+            1,
             seq,
             d_model,
             device=device,
