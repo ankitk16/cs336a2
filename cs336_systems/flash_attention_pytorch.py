@@ -189,12 +189,12 @@ def main(argv=None) -> int:
                 grad_to_none=[q, k, v],
             )
         except torch.OutOfMemoryError:
-            print(f"{d_model:>8}{seq:>7}{dtype:>10}{'OOM':>10}{'':>10}")
+            print(f"{d_model:>8}{seq:>7}{dtype!s:>10}{'OOM':>10}{'':>10}")
             if device.type == "cuda":
                 torch.cuda.empty_cache()
             continue
         print(
-            f"{d_model:>8}{seq:>7}{dtype:>10}{fwd_ms.mean:>10.2f}{bwd_ms.mean:>10.2f}"
+            f"{d_model:>8}{seq:>7}{dtype!s:>10}{fwd_ms.mean:>10.2f}{bwd_ms.mean:>10.2f}"
         )
 
     return 0
