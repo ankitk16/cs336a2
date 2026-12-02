@@ -142,14 +142,9 @@ def fwd_callable(q, k, v):
 
 
 # backward
-def fwd(q, k, v):
-    # model
+def bwd_callable(q, k, v):
     attention = FlashAttentionPytorch.apply(q, k, v, True)
     loss = attention.sum()
-    return loss
-
-
-def bwd_callable(loss: torch.Tensor):
     loss.backward()
 
 
@@ -186,10 +181,8 @@ def main(argv=None) -> int:
                 rep=args.run_time,
                 return_mode="mean",
             )
-
-            loss = fwd(q, k, v)
             bwd_ms = triton.testing.do_bench(
-                lambda: bwd_callable(loss),
+                lambda: bwd_callable(q, k, v),
                 warmup=args.warmup_time,
                 rep=args.run_time,
                 return_mode="mean",
