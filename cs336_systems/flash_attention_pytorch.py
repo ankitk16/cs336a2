@@ -1,6 +1,7 @@
 import math
 
 import torch
+import triton
 
 
 @torch.compile
@@ -21,6 +22,7 @@ def flash_backward(
     if is_causal:
         NEG = torch.finfo(Q.dtype).min
         n, m = Q.shape[-2], K.shape[-2]
+        # The 0s in that matrix represent positions that are not masked
         mask = torch.triu(torch.ones(n, m, dtype=bool, device=Q.device), 1)
         S = S.masked_fill(mask, NEG)
 
@@ -108,3 +110,109 @@ class FlashAttentionPytorch(torch.autograd.Function):
         L, Q, K, V, O = ctx.saved_tensors
         dQ, dK, dV = flash_backward(Q, K, V, O, dO, L, ctx.is_causal)
         return dQ, dK, dV, None
+
+
+# -----------FlashAttention-2 Benchmarking
+print(
+    f"{'d_model':>8}{'seq':>7}{'fwd ms':>10}{'bwd ms':>10}"
+    f"{'mem GB fwd':>12}{'predicted':>11}{'mem GB bwd':>12}"
+)
+
+
+# forward
+def fwd_callable(d_model: int, seq: int, device: torch.device, dtype: torch.dtype):
+
+    gen = torch.Generator(device=device).manual_seed(1)
+
+    def rand():
+        return torch.randn(
+            seq,
+            d_model,
+            device=device,
+            dtype=dtype,
+            generator=gen,
+            requires_grad=True,
+        )
+
+    q, k, v = rand(), rand(), rand()
+
+    # model
+    attention = FlashAttentionPytorch.apply(q, k, v, True)
+    attention.sum()
+
+
+# backward
+def fwd(d_model: int, seq: int, device: torch.device, dtype: torch.dtype):
+
+    gen = torch.Generator(device=device).manual_seed(1)
+
+    def rand():
+        return torch.randn(
+            seq,
+            d_model,
+            device=device,
+            dtype=dtype,
+            generator=gen,
+            requires_grad=True,
+        )
+
+    q, k, v = rand(), rand(), rand()
+
+    # model
+    attention = FlashAttentionPytorch.apply(q, k, v, True)
+    loss = attention.sum()
+    return loss
+
+
+def bwd_callable(loss: torch.Tensor):
+    loss.backward()
+
+
+D_MODELS = [16, 32, 64, 128]
+SEQ_LENS = [256, 1024, 4096, 8192, 16384]
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--dtype", default="fp32")
+    p.add_argument("--d-models", type=int, nargs="+", default=D_MODELS)
+    p.add_argument("--seq-lengths", type=int, nargs="+", default=SEQ_LENS)
+    p.add_argument("warmup-time", type=int, default=1000)
+    p.add_argument("run-time", type=int, default=1000)
+    args = p.parse_args(argv)
+
+    device = "cuda"
+    if args.dtype == "fp16":
+        dtype = torch.bfloat16
+    else:
+        dtype = torch.float32
+    print(f"{'d_model':>8}{'seq':>7}{'dtype':>10}{'fwd ms':>10}{'bwd ms':>10}")
+
+    import itertools
+
+    for d_model, seq in itertools.product(args.d_models, args.seq_lens):
+        try:
+            fwd = triton.testing.do_bench(
+                lambda: fwd_callable(d_model, seq, device, dtype),
+                warmup=args.warmup_time,
+                runs=args.run_time,
+            )
+
+            loss = fwd(d_model, seq, device, dtype)
+            bwd = triton.testing.do_bench(
+                lambda: bwd_callable(loss), warmup=args.warmup_time, runs=args.run_time
+            )
+        except torch.OutOfMemoryError:
+            print(f"{d_model:>8}{seq:>7}{dtype:>10}{'OOM':>10}{'':>10}")
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+            continue
+        print(f"{d_model:>8}{seq:>7}{dtype:>10}{fwd.mean:>10.2f}{bwd.mean:>10.2f}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit()
