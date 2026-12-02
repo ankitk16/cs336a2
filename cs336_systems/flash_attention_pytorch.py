@@ -112,7 +112,20 @@ class FlashAttentionPytorch(torch.autograd.Function):
         return dQ, dK, dV, None
 
 
-# -----------FlashAttention-2 Benchmarking
+# -----------FlashAttention-2 Benchmarking---------------#
+@torch.compile
+def attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask=None):
+    """Scaled dot-product attention, no heads. The textbook three lines."""
+    d = q.shape[-1]
+    s = q @ k.transpose(-2, -1) / math.sqrt(d)
+    # PyTorch swaps the last two dimensions of tensor k.
+    NEG = torch.finfo(q.dtype).min
+    if mask is not None:
+        s = s.masked_fill(mask, NEG)
+
+    p = torch.softmax(s, dim=-1)
+
+    return p @ v
 
 
 # make inputs
@@ -136,15 +149,22 @@ def make_inputs(d_model: int, seq: int, device: torch.device, dtype: torch.dtype
 
 # forward
 def fwd_callable(q, k, v):
+    # mask
+    n, m = q.shape[-2], k.shape[-2]
+    # The 0s in that matrix represent positions that are not masked
+    mask = torch.triu(torch.ones(n, m, dtype=bool, device=q.device), 1)
     # model
-    attention = FlashAttentionPytorch.apply(q, k, v, True)
-    attention.sum()
+    attention(q, k, v, mask)
 
 
 # backward
 def bwd_callable(q, k, v):
-    attention = FlashAttentionPytorch.apply(q, k, v, True)
-    loss = attention.sum()
+    n, m = q.shape[-2], k.shape[-2]
+    # The 0s in that matrix represent positions that are not masked
+    mask = torch.triu(torch.ones(n, m, dtype=bool, device=q.device), 1)
+    # model
+    atten = attention(q, k, v, mask)
+    loss = atten.sum()
     loss.backward()
 
 
